@@ -10,7 +10,6 @@ base64 = "0.22"
 chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10"
 crossterm = "0.29"
-keyring-core = "1"
 musinator-themes = { path = "crates/themes" }
 ratatui = "0.30"
 roxmltree = "0.21.2"
@@ -24,6 +23,9 @@ ulid = "3.0.0"
 unicode-width = "0.2.3"
 ureq = "3"
 zbus = "5"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring-core = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [workspace]

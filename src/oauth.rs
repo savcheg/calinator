@@ -30,8 +30,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -289,7 +289,12 @@ fn respond(stream: &mut TcpStream, status: &str, message: &str) {
 /// Opens `url` in the default browser. Failures are silent: the UI also shows the URL.
 pub fn open_browser(url: &str) {
     use std::process::{Command, Stdio};
-    let child = Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let child = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
     if let Ok(mut child) = child {
         // Reap it in the background so no zombie is left.
         std::thread::spawn(move || child.wait());
@@ -391,7 +396,11 @@ fn token_error(status: u16, body: &str) -> sync::Error {
         None if !code.is_empty() => code.to_string(),
         None => format!("HTTP {status}"),
     };
-    if status == 401 || code == "invalid_grant" { sync::Error::Auth(message) } else { sync::Error::Server(status, message) }
+    if status == 401 || code == "invalid_grant" {
+        sync::Error::Auth(message)
+    } else {
+        sync::Error::Server(status, message)
+    }
 }
 
 /// The email in an ID token. The token came straight from the token endpoint

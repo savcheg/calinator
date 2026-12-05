@@ -169,7 +169,10 @@ pub fn install(rel: &Release) -> Result<PathBuf> {
     let _ = std::fs::remove_dir_all(&tmp);
     res?;
     // The reminder service runs the program too: start the new one.
+    #[cfg(not(target_os = "macos"))]
     let _ = Command::new("systemctl").args(["--user", "try-restart", crate::daemon::UNIT]).status();
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("sh").args(["-c", "launchctl kickstart -k gui/$(id -u)/com.calinator.daemon"]).status();
     Ok(exe)
 }
 

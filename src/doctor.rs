@@ -16,6 +16,7 @@ fn check(ok: bool, name: &'static str, detail: impl Into<String>) -> Check {
     Check { ok, name, detail: detail.into() }
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Is a D-Bus name on the session bus?
 fn bus_has(name: &str) -> Result<bool, String> {
     let conn = zbus::blocking::Connection::session().map_err(|e| format!("no session bus: {e}"))?;
@@ -85,11 +86,17 @@ pub fn run(db: &Path) -> Vec<Check> {
         out.push(check(true, "Subscriptions", subs.join(", ")));
     }
 
+    #[cfg(target_os = "macos")]
+    out.push(check(true, "Keyring", "macOS Keychain (passwords and sign-ins go here)"));
+    #[cfg(not(target_os = "macos"))]
     match bus_has("org.freedesktop.secrets") {
         Ok(true) => out.push(check(true, "Keyring", "system keyring is running (passwords and sign-ins go here)")),
         Ok(false) => out.push(check(false, "Keyring", "no system keyring found. Install gnome-keyring or KeePassXC (Secret Service)")),
         Err(e) => out.push(check(false, "Keyring", e)),
     }
+    #[cfg(target_os = "macos")]
+    out.push(check(true, "Notifications", if s.notifications { "on (via macOS Notification Center)" } else { "off in Settings" }));
+    #[cfg(not(target_os = "macos"))]
     match bus_has("org.freedesktop.Notifications") {
         Ok(true) => out.push(check(true, "Notifications", if s.notifications { "on" } else { "off in Settings" })),
         Ok(false) => out.push(check(false, "Notifications", "no notification service (mako, dunst…) is running")),

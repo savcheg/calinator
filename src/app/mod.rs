@@ -572,7 +572,7 @@ impl App {
     }
 
     pub fn open_link(&mut self, url: &str) {
-        match std::process::Command::new("xdg-open")
+        match std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
             .arg(url)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

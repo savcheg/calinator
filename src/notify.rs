@@ -47,6 +47,7 @@ pub struct Sent {
 }
 
 pub struct Notifier {
+    #[cfg(not(target_os = "macos"))]
     proxy: NotificationsProxyBlocking<'static>,
     sent: Arc<Mutex<HashMap<u32, Sent>>>,
     /// Clicks on notifications this notifier sent.
@@ -55,6 +56,7 @@ pub struct Notifier {
 
 impl Notifier {
     /// Connects to the session bus. Err when there is no notification service.
+    #[cfg(not(target_os = "macos"))]
     pub fn new() -> Result<Self, String> {
         let conn = zbus::blocking::Connection::session().map_err(|e| format!("no desktop session bus: {e}"))?;
         let proxy = NotificationsProxyBlocking::new(&conn).map_err(|e| format!("no notification service: {e}"))?;
@@ -82,23 +84,41 @@ impl Notifier {
         Ok(Notifier { proxy, sent, clicks })
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn new() -> Result<Self, String> {
+        let sent: Arc<Mutex<HashMap<u32, Sent>>> = Arc::default();
+        let (_tx, clicks) = channel();
+        Ok(Notifier { sent, clicks })
+    }
+
     /// Shows a reminder. It stays until clicked or dismissed.
-    pub fn send(&self, what: Sent, title: &str, body: &str, snooze_minutes: i64) -> Result<(), String> {
-        let snooze = format!("Snooze {snooze_minutes} min");
-        let mut actions = vec!["snooze", snooze.as_str()];
-        if what.video.is_some() {
-            actions.extend(["join", "Join call"]);
+    pub fn send(&self, what: Sent, title: &str, body: &str, _snooze_minutes: i64) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = what;
+            let _ = std::process::Command::new("osascript")
+                .args(["-e", &format!("display notification \"{}\" with title \"{}\"", body.replace('"', "'"), title.replace('"', "'"))])
+                .status();
+            return Ok(());
         }
-        let mut hints = HashMap::new();
-        hints.insert("desktop-entry", Value::from("calinator"));
-        hints.insert("category", Value::from("x-calinator.reminder"));
-        let id = self
-            .proxy
-            .notify("Calinator", 0, "x-office-calendar", title, body, &actions, hints, 0)
-            .map_err(|e| format!("notification failed: {e}"))?;
-        if let Ok(mut m) = self.sent.lock() {
-            m.insert(id, what);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let snooze = format!("Snooze {_snooze_minutes} min");
+            let mut actions = vec!["snooze", snooze.as_str()];
+            if what.video.is_some() {
+                actions.extend(["join", "Join call"]);
+            }
+            let mut hints = HashMap::new();
+            hints.insert("desktop-entry", Value::from("calinator"));
+            hints.insert("category", Value::from("x-calinator.reminder"));
+            let id = self
+                .proxy
+                .notify("Calinator", 0, "x-office-calendar", title, body, &actions, hints, 0)
+                .map_err(|e| format!("notification failed: {e}"))?;
+            if let Ok(mut m) = self.sent.lock() {
+                m.insert(id, what);
+            }
+            Ok(())
         }
-        Ok(())
     }
 }

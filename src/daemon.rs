@@ -4,7 +4,7 @@
 //! reminders show when the app is closed.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -147,8 +147,17 @@ pub fn run(db: &Path) -> ! {
 }
 
 /// Is the background service running?
+#[cfg(not(target_os = "macos"))]
 pub fn is_active() -> bool {
     std::process::Command::new("systemctl").args(["--user", "is-active", "--quiet", UNIT]).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_active() -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", "launchctl print gui/$(id -u)/com.calinator.daemon >/dev/null 2>&1"])
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn unit_path() -> Option<PathBuf> {
@@ -169,11 +178,17 @@ fn unit_text(exe: &Path, db: Option<&Path>) -> String {
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 fn systemctl(args: &[&str]) -> Result<(), String> {
     let st = std::process::Command::new("systemctl").arg("--user").args(args).status().map_err(|e| format!("systemctl: {e}"))?;
-    if st.success() { Ok(()) } else { Err(format!("systemctl --user {} failed", args.join(" "))) }
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("systemctl --user {} failed", args.join(" ")))
+    }
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Writes the systemd user unit and starts it. `db` only when not the default.
 pub fn install(db: Option<&Path>) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("can't find this program: {e}"))?;
@@ -187,6 +202,7 @@ pub fn install(db: Option<&Path>) -> Result<String, String> {
     Ok(format!("Installed and started {UNIT}. Logs: journalctl --user -u calinator"))
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Stops the service and removes the unit.
 pub fn uninstall() -> Result<String, String> {
     let _ = systemctl(&["disable", "--now", UNIT]);
@@ -195,6 +211,70 @@ pub fn uninstall() -> Result<String, String> {
     }
     systemctl(&["daemon-reload"])?;
     Ok(format!("Stopped and removed {UNIT}."))
+}
+
+#[cfg(target_os = "macos")]
+fn agent_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/LaunchAgents").join("com.calinator.daemon.plist"))
+}
+
+#[cfg(target_os = "macos")]
+fn plist_text(exe: &Path, db: Option<&Path>) -> String {
+    let mut args = format!("        <string>{}</string>\n", exe.display());
+    if let Some(d) = db {
+        args.push_str("        <string>--db</string>\n");
+        args.push_str(&format!("        <string>{}</string>\n", d.display()));
+    }
+    args.push_str("        <string>daemon</string>\n");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.calinator.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+{}
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+</dict>
+</plist>
+"#,
+        args
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn install(db: Option<&Path>) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("can't find this program: {e}"))?;
+    let path = agent_path().ok_or("HOME is not set")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, plist_text(&exe, db)).map_err(|e| format!("{}: {e}", path.display()))?;
+    let st = std::process::Command::new("sh")
+        .args(["-c", &format!("launchctl bootstrap gui/$(id -u) '{}'", path.display())])
+        .status()
+        .map_err(|e| format!("launchctl: {e}"))?;
+    if st.success() {
+        Ok(format!("Installed and started com.calinator.daemon. Logs: log show --predicate 'process == \"calinator\"'"))
+    } else {
+        Err("launchctl bootstrap failed".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn uninstall() -> Result<String, String> {
+    let _ = std::process::Command::new("sh").args(["-c", "launchctl bootout gui/$(id -u)/com.calinator.daemon"]).status();
+    if let Some(p) = agent_path() {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok("Stopped and removed com.calinator.daemon.".into())
 }
 
 #[cfg(test)]
